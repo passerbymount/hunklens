@@ -1,0 +1,10 @@
+[display]
+theme=dark
+zoom=100
+
+[network]
+offline=false
+
+[sync]
+retries=2
+delay=10

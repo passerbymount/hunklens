@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'">
+<title>HunkLens · 补丁检查台</title>
+<style>
+*{box-sizing:border-box}
+body{--ink:#172d36;--rule:#d4ddd9;--accent:#075c52;margin:0;background:#f6f7f3;color:var(--ink);font:15px/1.65 system-ui,sans-serif}
+header,main,footer{width:min(1080px,92vw);margin:auto}
+header,nav,.meta,footer{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header{padding:24px 0;border-bottom:1px solid var(--rule)}
+strong{font-size:21px;letter-spacing:-.6px}
+svg{color:#006655}
+small,footer{font-size:13px;color:#52666b}
+header small,.meta small{margin-left:auto}
+h1{font-size:clamp(25px,4vw,39px);letter-spacing:-1px;margin:27px 0 2px;line-height:1.4}
+p{margin:0 0 18px;color:#465e63}
+nav{gap:7px;margin-bottom:17px}
+button{font:inherit;font-size:14px;cursor:pointer;border:1px solid #beccc7;background:white;color:var(--ink);padding:7px 14px;border-radius:7px}
+button[aria-pressed=true],button:hover{background:var(--accent);color:white;border-color:var(--accent)}
+:focus-visible{outline:3px solid #ce8116;outline-offset:2px}
+#report{background:white;border:1px solid var(--rule);border-radius:12px;margin-bottom:20px;padding:5px 19px}
+.row{display:grid;align-items:center;grid-template-columns:100px 108px minmax(140px,1fr) auto;gap:15px;padding:13px 0}
+.row+.row{border-top:1px solid #e2e9e5}
+.badge{display:inline-block;text-align:center;font-size:14px;font-weight:600;color:#743912;background:#ffeed6;border-radius:5px;padding:4px 6px}
+.ready{color:#12468b;background:#e6f1ff}
+.present{color:#03654a;background:#ddf5e9}
+.conflict,.missing,#error{color:#9b263a;background:#ffeaec}
+#error{padding:11px 16px;border-radius:6px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+label{min-width:0;display:block}
+.meta{font-weight:600;padding:0 2px 7px}
+.meta small{font-weight:400}
+textarea{font:14px/1.54 ui-monospace,monospace;resize:vertical;tab-size:2;width:100%;height:310px;background:#fff;color:#162e36;white-space:pre;border:1px solid #bdccc6;border-radius:9px;padding:14px}
+textarea#patch{background:#172d36;color:#e2f4eb;border-color:var(--ink)}
+footer{padding:15px 0 25px;justify-content:space-between}
+@media(max-width:720px){.grid{grid-template-columns:1fr}.row{grid-template-columns:85px 1fr;gap:7px 12px}.row span:nth-child(3),.row small{grid-column:1/-1}header small{font-size:12px}textarea{height:288px}button{padding:6px 10px}}
+</style>
+<header>
+<svg width="31" height="31" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" aria-hidden="true"><circle cx="13" cy="13" r="10"/><path d="m20 20 9 9M9 10h8M9 16h8M13 14v5"/></svg>
+<strong>HunkLens</strong><small>MoonBit · 完全离线 · 只读</small>
+</header>
+<main>
+<h1>这份补丁，还差哪几处？</h1>
+<p>改动分成多个片段。试着切换示例，或直接修改下方文本，逐段查看哪些内容已经存在。</p>
+<nav aria-label="示例">
+<button data-mode="mixed">部分已合入</button>
+<button data-mode="before">全部待处理</button>
+<button data-mode="after">全部已合入</button>
+<button data-mode="repeat">重复匹配</button>
+<button data-mode="conflict">内容有冲突</button>
+</nav>
+<div aria-live="polite"><div hidden id="error"></div><div id="report"></div></div>
+<div class="grid">
+<label><span class="meta">补丁内容 <small>单文件 UTF-8 文本补丁</small></span>
+<textarea id="patch" spellcheck="false" autocapitalize="off"></textarea></label>
+<label><span class="meta">当前文件 <small id="path"></small></span>
+<textarea id="source" spellcheck="false" autocapitalize="off"></textarea></label>
+</div>
+<footer>示例保留末尾换行。匹配时会核对上下文和行尾。<span>这里不会读取、写入或上传你的文件。</span></footer>
+</main>
+<script type="module">
+import { audit, paths } from 'data:text/javascript;base64,ENGINE_BASE64'
+const sample = SAMPLE_DATA
+const byId = id => document.getElementById(id)
+const patch = byId('patch'), source = byId('source'), report = byId('report')
+const messages = {
+  ready: ['待处理', '旧内容只出现一次，可以继续检查。'],
+  present: ['已存在', '已找到新内容，通常不必重复应用。'],
+  conflict: ['内容冲突', '两边都不能完整匹配，请核对上下文。'],
+  ambiguous: ['需核对', '无法唯一确定位置，请人工检查。']
+}
+function render() {
+  report.replaceChildren()
+  report.hidden = true
+  byId('error').hidden = true
+  byId('path').textContent = ''
+  try {
+    if (patch.value.length + source.value.length > 120000) throw Error('演示最多支持 12 万个字符，请用命令行检查更大的文件。')
+    const names = JSON.parse(paths(patch.value))
+    if (names.error) throw Error(names.error)
+    if (names.length !== 1) throw Error('请粘贴单个文件的修改。多文件补丁请用命令行检查。')
+    const result = JSON.parse(audit(patch.value, JSON.stringify({ [names[0]]: source.value })))
+    if (result.error) throw Error(result.error)
+    if (result[0].kind !== 'edit') throw Error('创建或删除文件请用命令行检查。')
+    byId('path').textContent = names[0]
+    for (const [i, f] of result[0].findings.entries()) {
+      const row = document.createElement('div')
+      row.className = 'row'
+      const [label, text] = messages[f.state]
+      const location = '第 ' + (i + 1) + ' 段' + (f.line ? ' · L' + f.line : '')
+      const counts = '旧内容 ' + f.old_hits + ' 次　新内容 ' + f.new_hits + ' 次'
+      for (const [j, value] of [label, location, text, counts].entries()) {
+        const cell = document.createElement(j === 3 ? 'small' : 'span')
+        if (!j) cell.className = 'badge ' + f.state
+        cell.textContent = value
+        row.append(cell)
+      }
+      report.append(row)
+    }
+    report.hidden = false
+  } catch (e) {
+    byId('error').textContent = e.message
+    byId('error').hidden = false
+  }
+}
+const buttons = document.querySelectorAll('button')
+function choose(mode) {
+  for (const button of buttons) button.setAttribute('aria-pressed', button.dataset.mode === mode)
+  if (mode) {
+    patch.value = sample.patch
+    const s = sample.source
+    source.value = {
+      mixed: s, before: s.replace('dark', 'light'), after: s.replace('retries=2', 'retries=5'),
+      repeat: s + '\n' + s.slice(s.indexOf('[sync]')), conflict: s.replace('retries=2', 'retries=4')
+    }[mode]
+  }
+  render()
+}
+for (const button of buttons) button.onclick = () => choose(button.dataset.mode)
+for (const input of [patch, source]) input.oninput = () => choose(null)
+choose('mixed')
+</script>
+</html>
